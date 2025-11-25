@@ -1,0 +1,74 @@
+{
+  "name": "meeting-tool",
+  "version": "1.0.0",
+  "description": "Herramienta de grabación de reuniones con transcripción automática",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "concurrently \"pnpm run dev:react\" \"wait-on http://localhost:3000 && electron .\"",
+    "dev:react": "cross-env BROWSER=none react-scripts start",
+    "build": "react-scripts build",
+    "build:electron": "pnpm run build && electron-builder",
+    "postinstall": "electron-builder install-app-deps",
+    "postinstall:electron": "electron-builder install-app-deps",
+    "fix:electron": "node node_modules/.pnpm/electron@*/node_modules/electron/install.js || node node_modules/electron/install.js",
+    "fix:electron:ps1": "powershell -ExecutionPolicy Bypass -File ./fix-electron.ps1"
+  },
+  "keywords": [
+    "electron",
+    "react",
+    "recording",
+    "transcription",
+    "whisper"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-scripts": "5.0.1"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2",
+    "cross-env": "^7.0.3",
+    "electron": "^28.3.3",
+    "electron-builder": "^24.9.1",
+    "wait-on": "^7.2.0"
+  },
+  "build": {
+    "appId": "com.meetingtool.app",
+    "productName": "Meeting Tool",
+    "directories": {
+      "buildResources": "build"
+    },
+    "files": [
+      "build/**/*",
+      "electron/**/*",
+      "node_modules/**/*"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "build/icon.icns"
+    },
+    "linux": {
+      "target": "AppImage",
+      "icon": "build/icon.png"
+    }
+  },
+  "browserslist": {
+    "production": [
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version"
+    ]
+  }
+}
