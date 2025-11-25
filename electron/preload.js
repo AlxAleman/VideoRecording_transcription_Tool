@@ -30,6 +30,10 @@ try {
   transcribeAudio: (audioPath, options) => 
     ipcRenderer.invoke('transcribe-audio', audioPath, options),
 
+  // Transcribir audio con diarización (Whisper + pyannote.audio)
+  transcribeWithDiarization: (audioPath, options) => 
+    ipcRenderer.invoke('transcribe-with-diarization', audioPath, options),
+
   // Detectar idioma del audio
   detectLanguage: (audioPath) => 
     ipcRenderer.invoke('detect-language', audioPath),
@@ -37,6 +41,10 @@ try {
   // Verificar herramientas disponibles
   checkTools: () => 
     ipcRenderer.invoke('check-tools'),
+
+  // Instalar herramienta
+  installTool: (toolName) =>
+    ipcRenderer.invoke('install-tool', toolName),
 
   // Seleccionar carpeta de destino
   selectSaveFolder: () => 

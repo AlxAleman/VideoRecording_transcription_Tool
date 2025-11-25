@@ -49,6 +49,41 @@
   background-color: rgba(102, 126, 234, 0.05);
 }
 
+.transcription-line-with-speaker {
+  margin-bottom: var(--spacing-md) !important;
+  padding: var(--spacing-sm) !important;
+  background: rgba(255, 255, 255, 0.5);
+  border-left: 3px solid;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  transition: all 0.2s ease;
+}
+
+.transcription-line-with-speaker:hover {
+  background: rgba(255, 255, 255, 0.8);
+  transform: translateX(2px);
+}
+
+.transcription-timestamp {
+  font-family: 'Courier New', monospace;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  opacity: 0.8;
+  margin-right: 0.5rem;
+}
+
+.transcription-speaker {
+  font-weight: 600;
+  margin-right: 0.5rem;
+  text-transform: uppercase;
+  font-size: 0.9rem;
+  letter-spacing: 0.5px;
+}
+
+.transcription-text-content {
+  color: var(--text-primary);
+  line-height: 1.6;
+}
+
 .empty-state-modern {
   display: flex;
   flex-direction: column;

@@ -24,6 +24,18 @@ Herramienta de escritorio para grabación de reuniones con transcripción autom�
 - 🌍 **Múltiples idiomas**: Soporte para español, inglés, francés, alemán, italiano y portugués
 - ⚡ **Modelos configurables**: Elige entre diferentes modelos de Whisper según tu necesidad (velocidad vs calidad)
 
+## ⚠️ Limitación de Diarización (Identificación de Hablantes)
+
+**IMPORTANTE:** La diarización (identificación de quién habla) tiene limitaciones:
+
+- ❌ pyannote.audio 3.x ya no ofrece modelos gratuitos desde 2024
+- ❌ pyannote.audio 2.1.1 (gratis) NO funciona con Python 3.13
+- ✅ Requiere Python 3.10-3.11 o token PRO de HuggingFace
+
+**La transcripción de Whisper funciona perfectamente sin diarización.** La diarización es opcional.
+
+📄 **Ver detalles completos:** [LIMITACIONES_DIARIZACION.md](LIMITACIONES_DIARIZACION.md)
+
 ## 📋 Requisitos Previos
 
 ### Gestor de Paquetes
@@ -102,30 +114,48 @@ O visita [pnpm.io/installation](https://pnpm.io/installation) para más opciones
    pnpm build:electron
    ```
 
-## 📖 Guía de Uso
+## 📖 Guía de Uso Completa
 
-1. **Iniciar grabación**:
+### Flujo Completo de Trabajo
+
+1. **Verificar Herramientas (Paso 0)**:
+   - Al abrir la app, verifica que ffmpeg y Whisper estén instalados
+   - Si falta alguna herramienta, usa el botón "📦 Instalar"
+   - Verifica que pyannote.audio esté disponible si quieres diarización
+
+2. **Grabar Reunión (Paso 1)**:
    - Haz clic en "🎬 Iniciar Grabación"
-   - Selecciona la pantalla o ventana que deseas grabar
-   - Acepta compartir audio si se solicita
+   - Selecciona la pantalla completa o una ventana específica
+   - Acepta compartir audio del sistema si se solicita
+   - **Controles disponibles:**
+     - ⏸ **Pausar**: Detiene temporalmente la grabación (puedes reanudar después)
+     - ▶ **Reanudar**: Continúa la grabación desde donde se pausó
+     - ⏹ **Detener**: Finaliza la grabación y genera el video
 
-2. **Controlar la grabación**:
-   - ⏸ **Pausar**: Detiene temporalmente la grabación
-   - ▶ **Reanudar**: Continúa la grabación
-   - ⏹ **Detener**: Finaliza la grabación
-
-3. **Guardar video**:
+3. **Guardar Video (Paso 2)**:
    - Después de detener, haz clic en "💾 Guardar Video"
-   - Elige la ubicación donde guardar el archivo
+   - Elige la ubicación donde guardar (o usa la carpeta por defecto)
+   - El video se guarda en formato MP4 (conversión automática desde WebM)
+   - Puedes seleccionar una carpeta personalizada usando "📁 Seleccionar Carpeta"
 
-4. **Transcribir**:
-   - Selecciona el modelo de Whisper (tiny/base/small/medium/large)
-   - Selecciona el idioma del audio
+4. **Transcribir Audio (Paso 3)**:
+   - **Opciones disponibles:**
+     - Selecciona el modelo de Whisper (tiny/base/small/medium/large)
+     - Selecciona el idioma o activa "Detección automática"
+     - Marca "👥 Identificar hablantes" si quieres diarización (opcional)
    - Haz clic en "🎤 Transcribir Audio"
-   - Espera a que se procese (extracción de audio + transcripción)
+   - **El proceso incluye:**
+     1. Extracción de audio del video (automático)
+     2. Detección de idioma (si está habilitada)
+     3. Transcripción completa con Whisper
+     4. Diarización (si está habilitada)
+     5. Formateo y guardado automático
 
-5. **Guardar transcripción**:
-   - Una vez completada, haz clic en "💾 Guardar como .txt"
+5. **Ver y Guardar Transcripción**:
+   - La transcripción aparece automáticamente en el panel de visualización
+   - Cada párrafo incluye timestamps `[0:00.000 - 0:05.000]`
+   - Si hay diarización, verás "Participante 1:", "Participante 2:", etc.
+   - Haz clic en "💾 Guardar como .txt" para guardar en disco
 
 ## 🎛️ Modelos de Whisper
 
@@ -158,21 +188,40 @@ Para empaquetar Whisper.cpp con la aplicación:
 ```
 meeting-tool/
 ├── electron/
-│   ├── main.js          # Proceso principal de Electron
-│   └── preload.js       # Script de preload para IPC seguro
+│   ├── main.js              # Proceso principal de Electron (IPC handlers, gestión de archivos)
+│   └── preload.js           # Script de preload para IPC seguro (bridge React ↔ Electron)
 ├── public/
-│   └── index.html       # HTML principal
+│   └── index.html           # HTML principal de la aplicación
 ├── src/
-│   ├── components/      # Componentes React
-│   │   ├── RecordingPanel.js
-│   │   └── TranscriptionDisplay.js
-│   ├── hooks/           # Custom hooks
-│   │   └── useScreenRecording.js
-│   ├── App.js           # Componente principal
-│   └── index.js         # Punto de entrada
-├── package.json
-└── README.md
+│   ├── components/          # Componentes React
+│   │   ├── RecordingPanel.js        # Panel principal de control (grabación, transcripción)
+│   │   ├── TranscriptionDisplay.js  # Visualización de transcripción
+│   │   ├── SourceSelector.js        # Selector de fuente de grabación
+│   │   └── Disclaimer.js            # Modal de disclaimer legal
+│   ├── hooks/               # Custom hooks
+│   │   └── useScreenRecording.js    # Hook para grabación de pantalla
+│   ├── App.js               # Componente raíz de la aplicación
+│   ├── App.css              # Estilos globales
+│   └── index.js             # Punto de entrada de React
+├── python_scripts/          # Scripts de Python
+│   ├── process_audio.py     # Script principal (Whisper + pyannote.audio)
+│   ├── diarize.py           # Script standalone de diarización
+│   ├── requirements.txt     # Dependencias de Python
+│   ├── setup_pyannote_env.bat  # Script de configuración Windows
+│   └── setup_pyannote_env.sh   # Script de configuración Linux/Mac
+├── build/                   # Build de producción (generado)
+├── DISCLAIMER.md            # Aviso legal completo
+├── DOCUMENTACION_COMPLETA.md # Documentación técnica detallada
+├── INSTALACION.md           # Guía de instalación
+├── INSTALACION_DIARIZACION.md # Guía de instalación de diarización
+├── LIMITACIONES.md          # Limitaciones del sistema
+├── LIMITACIONES_DIARIZACION.md # Limitaciones de diarización
+├── MEJORAS_SUGERIDAS.md     # Mejoras sugeridas
+├── package.json             # Configuración del proyecto
+└── README.md                # Este archivo
 ```
+
+📄 **Para documentación técnica completa, ver:** [DOCUMENTACION_COMPLETA.md](DOCUMENTACION_COMPLETA.md)
 
 ## 🐛 Solución de Problemas
 

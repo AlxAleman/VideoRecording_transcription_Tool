@@ -818,9 +818,16 @@ function calculateTranscriptionTimeout(durationSeconds, model) {
   const calculatedTimeout = (baseTime + safetyMargin) * 1000; // Convertir a milisegundos
   const finalTimeout = Math.max(minTimeout, Math.min(calculatedTimeout, maxTimeout));
   
-  console.log('[ELECTRON] Timeout calculado:', (finalTimeout / 1000 / 60).toFixed(1), 'minutos');
+  // Redondear a entero (Node.js requiere entero sin signo para timeout)
+  const roundedTimeout = Math.round(finalTimeout);
   
-  return finalTimeout;
+  // Asegurar que no exceda el máximo seguro (2^31 - 1 = 2147483647 ms ≈ 24 días)
+  const MAX_SAFE_TIMEOUT = 2147483647; // Máximo entero seguro de 32 bits
+  const safeTimeout = roundedTimeout > MAX_SAFE_TIMEOUT ? MAX_SAFE_TIMEOUT : roundedTimeout;
+  
+  console.log('[ELECTRON] Timeout calculado:', (safeTimeout / 1000 / 60).toFixed(1), 'minutos');
+  
+  return safeTimeout;
 }
 
 // Transcribir audio usando Whisper
@@ -1270,8 +1277,10 @@ ipcMain.handle('check-tools', async () => {
   const results = {
     ffmpeg: false,
     whisper: false,
+    pyannote: false,
     ffmpegVersion: null,
-    whisperVersion: null
+    whisperVersion: null,
+    pyannoteVersion: null
   };
 
   // En Windows, obtener el PATH actualizado del sistema
@@ -1371,8 +1380,492 @@ ipcMain.handle('check-tools', async () => {
     results.whisper = false;
   }
 
+  // Verificar pyannote.audio 2.1.1 (versión gratuita estable)
+  try {
+    // Verificar con la API de pyannote 2.1.1
+    const pythonCheckPyannoteCommand = process.platform === 'win32' 
+      ? 'python -c "from pyannote.audio import Pipeline; print(1)"'
+      : "python -c 'from pyannote.audio import Pipeline; print(1)'";
+    
+    try {
+      const env = process.platform === 'win32' ? { ...process.env, PATH: systemPath } : process.env;
+      const { stdout, stderr } = await execAsync(pythonCheckPyannoteCommand, { timeout: 10000, env });
+      if (!stderr || (!stderr.includes('ModuleNotFoundError') && !stderr.includes('ImportError'))) {
+        results.pyannote = true;
+        results.pyannoteVersion = 'instalado';
+        console.log('[ELECTRON] ✓ pyannote.audio encontrado (versión 3.1.1+)');
+      } else {
+        throw new Error('pyannote.audio no disponible');
+      }
+    } catch (pyannoteError) {
+      console.log('[ELECTRON] ✗ pyannote.audio no encontrado:', pyannoteError.message);
+      results.pyannote = false;
+    }
+  } catch (error) {
+    console.log('[ELECTRON] Error verificando pyannote.audio:', error.message);
+    results.pyannote = false;
+  }
+
   console.log('[ELECTRON] Estado final de herramientas:', results);
   return results;
+});
+
+// Instalar herramienta
+ipcMain.handle('install-tool', async (event, toolName) => {
+  try {
+    console.log(`[ELECTRON] Instalando herramienta: ${toolName}`);
+    
+    // Obtener PATH actualizado del sistema en Windows
+    let systemPath = process.env.PATH;
+    if (process.platform === 'win32') {
+      try {
+        const { stdout } = await execAsync(
+          'powershell -Command "[System.Environment]::GetEnvironmentVariable(\'Path\', \'Machine\') + \';\' + [System.Environment]::GetEnvironmentVariable(\'Path\', \'User\')"',
+          { timeout: 3000 }
+        );
+        if (stdout && stdout.trim()) {
+          systemPath = stdout.trim().replace(/\r?\n/g, '');
+        }
+      } catch (pathError) {
+        console.log('[ELECTRON] Usando PATH del proceso para instalación');
+      }
+    }
+    
+    const env = process.platform === 'win32' ? { ...process.env, PATH: systemPath } : process.env;
+    
+    let installCommand = null;
+    let installMessage = '';
+    
+    if (toolName === 'whisper') {
+      installCommand = 'pip install openai-whisper';
+      installMessage = 'Instalando Whisper...';
+    } else if (toolName === 'pyannote') {
+      installCommand = 'pip uninstall pyannote.audio -y && pip install "pyannote.audio>=3.1.1,<4.0.0" einops librosa';
+      installMessage = 'Instalando pyannote.audio 3.1.1 (compatible con torch 2.8) y dependencias...';
+    } else if (toolName === 'ffmpeg') {
+      // ffmpeg requiere instalación manual o gestor de paquetes
+      return {
+        success: false,
+        message: 'ffmpeg requiere instalación manual. Descarga desde https://ffmpeg.org/download.html o usa: choco install ffmpeg'
+      };
+    } else {
+      return {
+        success: false,
+        message: `Herramienta desconocida: ${toolName}`
+      };
+    }
+    
+    console.log(`[ELECTRON] ${installMessage}`);
+    console.log(`[ELECTRON] Comando: ${installCommand}`);
+    
+    // Ejecutar instalación con timeout más largo (10 minutos)
+    const { stdout, stderr } = await execAsync(
+      installCommand,
+      { env, timeout: 600000, maxBuffer: 10 * 1024 * 1024 } // 10 minutos, 10MB buffer
+    );
+    
+    console.log(`[ELECTRON] ✓ ${toolName} instalado exitosamente`);
+    
+    // Verificar que se instaló correctamente
+    const verifyResult = await new Promise((resolve) => {
+      // Esperar un momento y luego verificar
+      setTimeout(async () => {
+        try {
+          // Verificar manualmente
+          if (toolName === 'whisper') {
+            const pythonCheckCommand = process.platform === 'win32' 
+              ? 'python -c "import whisper; print(1)"'
+              : "python -c 'import whisper; print(1)'";
+            
+            const { stdout, stderr } = await execAsync(pythonCheckCommand, { env, timeout: 5000 });
+            if (!stderr || (!stderr.includes('ModuleNotFoundError') && !stderr.includes('ImportError'))) {
+              resolve({ success: true, installed: true });
+            } else {
+              resolve({ success: true, installed: false, message: 'Instalación completada pero verificación falló' });
+            }
+          } else if (toolName === 'pyannote') {
+            const pythonCheckCommand = process.platform === 'win32' 
+              ? 'python -c "from pyannote.audio import Pipeline; print(1)"'
+              : "python -c 'from pyannote.audio import Pipeline; print(1)'";
+            
+            const { stdout, stderr } = await execAsync(pythonCheckCommand, { env, timeout: 10000 });
+            if (!stderr || (!stderr.includes('ModuleNotFoundError') && !stderr.includes('ImportError'))) {
+              resolve({ success: true, installed: true });
+            } else {
+              resolve({ success: true, installed: false, message: 'Instalación completada pero verificación falló' });
+            }
+          } else {
+            resolve({ success: true, installed: true });
+          }
+        } catch (error) {
+          resolve({ success: true, installed: false, message: error.message });
+        }
+      }, 2000); // Esperar 2 segundos antes de verificar
+    });
+    
+    return {
+      success: true,
+      message: `${toolName} instalado exitosamente`,
+      installed: verifyResult.installed !== false
+    };
+    
+  } catch (error) {
+    console.error(`[ELECTRON] Error al instalar ${toolName}:`, error);
+    
+    let errorMessage = `Error al instalar ${toolName}: ${error.message || 'Error desconocido'}`;
+    
+    // Mensajes de error más útiles
+    if (error.stderr) {
+      const stderrStr = String(error.stderr || '');
+      if (stderrStr.includes('Permission denied') || stderrStr.includes('access denied')) {
+        errorMessage = `Error de permisos. Intenta ejecutar: ${toolName === 'whisper' ? 'pip install openai-whisper' : 'pip install pyannote.audio einops librosa'} como administrador`;
+      } else if (stderrStr.length > 0 && stderrStr.length < 500) {
+        errorMessage += `\nDetalles: ${stderrStr.substring(0, 500)}`;
+      }
+    }
+    
+    return {
+      success: false,
+      message: errorMessage,
+      details: error.stderr ? String(error.stderr).substring(0, 1000) : null
+    };
+  }
+});
+
+// Transcribir audio con diarización (Whisper + pyannote.audio)
+ipcMain.handle('transcribe-with-diarization', async (event, audioPath, options = {}) => {
+  try {
+    console.log('[ELECTRON] transcribe-with-diarization llamado con audioPath:', audioPath);
+    console.log('[ELECTRON] Opciones:', options);
+    
+    // Verificar que el archivo de audio existe
+    try {
+      await fs.access(audioPath);
+      console.log('[ELECTRON] ✓ Archivo de audio encontrado');
+    } catch {
+      return {
+        success: false,
+        message: `El archivo de audio no existe: ${audioPath}`
+      };
+    }
+    
+    const {
+      model = 'base',
+      language = null,
+      diarizationModelPath = null
+    } = options;
+
+    // Obtener PATH actualizado del sistema en Windows
+    let systemPath = process.env.PATH;
+    if (process.platform === 'win32') {
+      try {
+        const { stdout } = await execAsync(
+          'powershell -Command "[System.Environment]::GetEnvironmentVariable(\'Path\', \'Machine\') + \';\' + [System.Environment]::GetEnvironmentVariable(\'Path\', \'User\')"',
+          { timeout: 3000 }
+        );
+        if (stdout && stdout.trim()) {
+          systemPath = stdout.trim().replace(/\r?\n/g, '');
+        }
+      } catch (pathError) {
+        console.log('[ELECTRON] Usando PATH del proceso para Python');
+      }
+    }
+    
+    const env = process.platform === 'win32' ? { ...process.env, PATH: systemPath } : process.env;
+
+    // Verificar que pyannote.audio está disponible (opcional)
+    // NO fallar si no está instalado, dejar que el script de Python maneje eso
+    const pythonCheckPyannoteCommand = process.platform === 'win32' 
+      ? 'python -c "from pyannote.audio import Pipeline; print(1)"'
+      : "python -c 'from pyannote.audio import Pipeline; print(1)'";
+    
+    let pyannoteAvailable = false;
+    try {
+      const { stdout, stderr } = await execAsync(pythonCheckPyannoteCommand, { env, timeout: 10000 });
+      if (!stderr || (!stderr.includes('ModuleNotFoundError') && !stderr.includes('ImportError'))) {
+        pyannoteAvailable = true;
+        console.log('[ELECTRON] ✓ pyannote.audio encontrado');
+      } else {
+        console.log('[ELECTRON] ⚠️ pyannote.audio no encontrado, continuando sin diarización');
+      }
+    } catch (pyannoteError) {
+      console.log('[ELECTRON] ⚠️ pyannote.audio no disponible, continuando sin diarización');
+      // NO retornar error, continuar para que el script de Python intente y falle graciosamente
+    }
+
+    // Verificar que el script de procesamiento existe
+    const scriptPath = path.join(__dirname, '..', 'python_scripts', 'process_audio.py');
+    try {
+      await fs.access(scriptPath);
+      console.log('[ELECTRON] ✓ Script de procesamiento encontrado:', scriptPath);
+    } catch {
+      return {
+        success: false,
+        message: `El script de procesamiento no existe: ${scriptPath}`
+      };
+    }
+
+    // Obtener la duración del audio para calcular el timeout dinámico
+    console.log('[ELECTRON] Obteniendo duración del audio para calcular timeout...');
+    const audioDuration = await getAudioDuration(audioPath, env);
+    
+    // Calcular timeout dinámico (más tiempo para diarización)
+    let processingTimeout;
+    if (audioDuration && audioDuration > 0) {
+      // Multiplicadores más altos para diarización (proceso más lento)
+      const modelMultipliers = {
+        'tiny': 2.0,      // Diarización: 2x la duración
+        'base': 3.0,      // Diarización: 3x la duración
+        'small': 4.0,     // Diarización: 4x la duración
+        'medium': 6.0,    // Diarización: 6x la duración
+        'large': 8.0      // Diarización: 8x la duración
+      };
+      
+      const multiplier = modelMultipliers[model] || modelMultipliers['base'];
+      const baseTimeSeconds = audioDuration * multiplier;
+      const safetyMarginSeconds = baseTimeSeconds * 0.5;
+      const minTimeoutSeconds = 600; // 10 minutos mínimo
+      const maxTimeoutSeconds = 43200; // 12 horas máximo
+      
+      const calculatedTimeoutSeconds = baseTimeSeconds + safetyMarginSeconds;
+      // Convertir a milisegundos y redondear a entero (Node.js requiere entero sin signo)
+      const timeoutMs = Math.max(minTimeoutSeconds, Math.min(calculatedTimeoutSeconds, maxTimeoutSeconds)) * 1000;
+      processingTimeout = Math.round(timeoutMs); // Redondear a entero
+      
+      // Asegurar que no exceda el máximo seguro (2^31 - 1 = 2147483647 ms ≈ 24 días)
+      const MAX_SAFE_TIMEOUT = 2147483647; // Máximo entero seguro de 32 bits
+      if (processingTimeout > MAX_SAFE_TIMEOUT) {
+        console.warn('[ELECTRON] Timeout calculado excede el máximo seguro, limitando a', MAX_SAFE_TIMEOUT, 'ms');
+        processingTimeout = MAX_SAFE_TIMEOUT;
+      }
+      
+      console.log('[ELECTRON] Duración del audio:', (audioDuration / 60).toFixed(1), 'minutos');
+      console.log('[ELECTRON] Timeout calculado para diarización:', (processingTimeout / 1000 / 60).toFixed(1), 'minutos');
+    } else {
+      // Timeout por defecto más largo para diarización
+      const defaultTimeouts = {
+        'tiny': 1800000,      // 30 minutos
+        'base': 3600000,      // 1 hora
+        'small': 7200000,     // 2 horas
+        'medium': 14400000,   // 4 horas
+        'large': 28800000     // 8 horas
+      };
+      processingTimeout = defaultTimeouts[model] || defaultTimeouts['base'];
+      console.log('[ELECTRON] No se pudo obtener duración, usando timeout por defecto:', (processingTimeout / 1000 / 60).toFixed(0), 'minutos');
+    }
+
+    // Construir comando para ejecutar el script de procesamiento
+    // Usar comillas adecuadas para Windows y otros sistemas
+    const escapedScriptPath = process.platform === 'win32' 
+      ? scriptPath.replace(/\\/g, '\\\\')
+      : scriptPath;
+    const escapedAudioPath = process.platform === 'win32'
+      ? audioPath.replace(/\\/g, '\\\\')
+      : audioPath;
+    
+    // Construir argumentos del comando
+    let command;
+    if (process.platform === 'win32') {
+      // Windows: usar comillas dobles y escapar rutas
+      command = `python "${escapedScriptPath}" "${escapedAudioPath}" ${model}`;
+      if (language) {
+        command += ` ${language}`;
+        if (diarizationModelPath) {
+          command += ` "${diarizationModelPath.replace(/\\/g, '\\\\')}"`;
+        }
+      } else if (diarizationModelPath) {
+        command += ` null "${diarizationModelPath.replace(/\\/g, '\\\\')}"`;
+      }
+    } else {
+      // Linux/Mac: usar comillas simples y simples rutas
+      command = `python '${scriptPath}' '${audioPath}' ${model}`;
+      if (language) {
+        command += ` ${language}`;
+        if (diarizationModelPath) {
+          command += ` '${diarizationModelPath}'`;
+        }
+      } else if (diarizationModelPath) {
+        command += ` null '${diarizationModelPath}'`;
+      }
+    }
+    
+    console.log('[ELECTRON] Ejecutando comando:', command);
+    
+    // Ejecutar el script
+    const { stdout, stderr } = await execAsync(
+      command,
+      { env, timeout: processingTimeout, maxBuffer: 10 * 1024 * 1024 } // 10MB buffer para salida
+    );
+    
+    // Parsear la salida JSON
+    let output;
+    try {
+      // La salida JSON puede estar mezclada con mensajes de stderr, buscar el JSON válido
+      const lines = stdout.trim().split('\n');
+      let jsonLine = null;
+      
+      // Buscar la línea que contiene el JSON (generalmente la última línea)
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i].trim();
+        if (line.startsWith('{') && line.includes('"success"')) {
+          jsonLine = line;
+          break;
+        }
+      }
+      
+      if (!jsonLine) {
+        // Intentar parsear toda la salida
+        jsonLine = stdout.trim();
+      }
+      
+      output = JSON.parse(jsonLine);
+    } catch (parseError) {
+      console.error('[ELECTRON] Error al parsear salida del script:', parseError);
+      console.error('[ELECTRON] Salida completa:', stdout);
+      console.error('[ELECTRON] Errores:', stderr);
+      throw new Error(`Error al procesar la salida del script: ${parseError.message}`);
+    }
+    
+    if (!output.success) {
+      return {
+        success: false,
+        message: output.error || 'Error desconocido durante el procesamiento',
+        details: output.details || null
+      };
+    }
+    
+    // El script genera un JSON con los segmentos combinados
+    // Guardar en un archivo .json para referencia
+    const jsonOutputPath = audioPath.replace(/\.[^/.]+$/, '_diarized.json');
+    await fs.writeFile(jsonOutputPath, JSON.stringify(output, null, 2), 'utf-8');
+    console.log('[ELECTRON] ✓ Resultado guardado en:', jsonOutputPath);
+    
+    // Formatear transcripción con hablantes
+    const segments = output.segments || [];
+    let transcription = '';
+    
+    // Función auxiliar para formatear tiempo
+    function formatTime(seconds) {
+      const numSeconds = typeof seconds === 'number' ? seconds : parseFloat(seconds) || 0;
+      const hours = Math.floor(numSeconds / 3600);
+      const minutes = Math.floor((numSeconds % 3600) / 60);
+      const secs = Math.floor(numSeconds % 60);
+      const ms = Math.floor((numSeconds % 1) * 1000);
+      if (hours > 0) {
+        return `${hours}:${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(3, '0')}`;
+      }
+      return `${minutes}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(3, '0')}`;
+    }
+    
+    // Función para formatear nombre de hablante
+    function formatSpeakerName(speaker) {
+      // Si no hay speaker (null, undefined, None), retornar null
+      if (!speaker || speaker === 'None' || speaker === null || speaker === undefined) {
+        return null;
+      }
+      
+      if (speaker.startsWith('SPEAKER_')) {
+        try {
+          const speakerNum = parseInt(speaker.replace('SPEAKER_', ''));
+          return `Participante ${speakerNum + 1}`;
+        } catch {
+          return speaker;
+        }
+      }
+      return speaker;
+    }
+    
+    // Verificar si la diarización estaba disponible
+    const diarizationAvailable = output.diarization_available === true;
+    
+    // Generar transcripción formateada con hablantes y timestamps (solo si hay diarización)
+    for (const segment of segments) {
+      const speaker = formatSpeakerName(segment.speaker);
+      const startTime = formatTime(segment.start);
+      const endTime = formatTime(segment.end);
+      const text = segment.text || '';
+      
+      if (text.trim()) {
+        // Si hay diarización y speaker identificado, mostrar con formato de hablante
+        if (diarizationAvailable && speaker) {
+          transcription += `[${startTime} - ${endTime}] ${speaker}: ${text.trim()}\n`;
+        } else {
+          // Si no hay diarización, mostrar solo timestamp y texto
+          transcription += `[${startTime} - ${endTime}] ${text.trim()}\n`;
+        }
+      }
+    }
+    
+    // Guardar archivo .txt con transcripción formateada
+    const txtOutputPath = audioPath.replace(/\.[^/.]+$/, '_diarized.txt');
+    await fs.writeFile(txtOutputPath, transcription.trim(), 'utf-8');
+    console.log('[ELECTRON] ✓ Transcripción con diarización guardada en:', txtOutputPath);
+    
+    // Retornar solo metadatos (el contenido se leerá después con read-text-file)
+    const metadataResult = {
+      success: true,
+      outputPath: String(txtOutputPath || ''),
+      jsonOutputPath: String(jsonOutputPath || ''),
+      detectedLanguage: output.language ? String(output.language) : null,
+      totalSpeakers: typeof output.total_speakers === 'number' ? output.total_speakers : 0
+    };
+    
+    // Validar serialización
+    try {
+      const serialized = JSON.stringify(metadataResult);
+      return JSON.parse(serialized);
+    } catch (e) {
+      console.error('[ELECTRON] Error al validar metadatos:', e);
+      return {
+        success: true,
+        outputPath: String(txtOutputPath || ''),
+        jsonOutputPath: String(jsonOutputPath || ''),
+        detectedLanguage: null,
+        totalSpeakers: 0
+      };
+    }
+  } catch (error) {
+    console.error('[ELECTRON] Error al transcribir con diarización:', error);
+    
+    let errorMessage = 'Error desconocido al transcribir con diarización';
+    let errorDetails = null;
+    
+    try {
+      if (error && typeof error === 'object') {
+        if (error.message) {
+          errorMessage = String(error.message || 'Error desconocido');
+        }
+        if (error.stderr) {
+          const stderrStr = String(error.stderr || '');
+          errorDetails = stderrStr.length > 5000 ? stderrStr.substring(0, 5000) + '... [truncado]' : stderrStr;
+        } else if (error.stdout) {
+          const stdoutStr = String(error.stdout || '');
+          errorDetails = stdoutStr.length > 5000 ? stdoutStr.substring(0, 5000) + '... [truncado]' : stdoutStr;
+        }
+      } else if (error) {
+        errorMessage = String(error);
+      }
+    } catch (parseError) {
+      console.error('[ELECTRON] Error al parsear objeto de error:', parseError);
+    }
+    
+    const errorResult = {
+      success: false,
+      message: String(errorMessage || 'Error desconocido'),
+      details: errorDetails ? String(errorDetails) : null
+    };
+    
+    try {
+      JSON.stringify(errorResult);
+      return errorResult;
+    } catch (errorSerializeError) {
+      return {
+        success: false,
+        message: 'Error al transcribir con diarización (error de serialización)',
+        details: null
+      };
+    }
+  }
 });
 
 // Leer contenido de un archivo de texto

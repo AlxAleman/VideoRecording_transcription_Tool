@@ -20,10 +20,12 @@ const RecordingPanel = () => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingStep, setProcessingStep] = useState('');
   const [videoPath, setVideoPath] = useState(null);
-  const [toolsStatus, setToolsStatus] = useState({ ffmpeg: false, whisper: false });
+  const [toolsStatus, setToolsStatus] = useState({ ffmpeg: false, whisper: false, pyannote: false });
+  const [toolsInstalling, setToolsInstalling] = useState({ ffmpeg: false, whisper: false, pyannote: false });
   const [whisperModel, setWhisperModel] = useState('base');
   const [language, setLanguage] = useState('es');
   const [autoDetectLanguage, setAutoDetectLanguage] = useState(true);
+  const [enableDiarization, setEnableDiarization] = useState(false);
   const [saveFolder, setSaveFolder] = useState(null);
   const [saveFolderDisplay, setSaveFolderDisplay] = useState('');
   const [notification, setNotification] = useState(null);
@@ -118,9 +120,50 @@ const RecordingPanel = () => {
         } else {
           console.log('[REACT] ✓ Whisper disponible:', status.whisperVersion || 'instalado');
         }
+        
+        if (!status.pyannote) {
+          console.warn('[REACT] ⚠️ pyannote.audio no está instalado. Necesario para diarización de hablantes.');
+        } else {
+          console.log('[REACT] ✓ pyannote.audio disponible:', status.pyannoteVersion || 'instalado');
+        }
       } catch (err) {
         console.error('[REACT] Error al verificar herramientas:', err);
       }
+    }
+  };
+
+  const handleInstallTool = async (toolName) => {
+    if (!window.electronAPI) {
+      showNotification('Error: La API de Electron no está disponible.', 'error');
+      return;
+    }
+
+    // Actualizar estado de instalación
+    setToolsInstalling(prev => ({ ...prev, [toolName]: true }));
+    
+    try {
+      console.log(`[REACT] Instalando herramienta: ${toolName}`);
+      showNotification(`Instalando ${toolName}... Esto puede tardar varios minutos.`, 'info');
+      
+      const result = await window.electronAPI.installTool(toolName);
+      
+      if (result.success) {
+        showNotification(`✅ ${toolName} instalado exitosamente. Verificando...`, 'success');
+        
+        // Esperar un momento y verificar de nuevo
+        setTimeout(async () => {
+          await checkToolsAvailability();
+          showNotification(`✅ ${toolName} instalado y verificado correctamente.`, 'success');
+        }, 3000);
+      } else {
+        showNotification(`❌ Error al instalar ${toolName}: ${result.message}`, 'error');
+      }
+    } catch (err) {
+      console.error(`[REACT] Error al instalar ${toolName}:`, err);
+      showNotification(`❌ Error al instalar ${toolName}: ${err.message}`, 'error');
+    } finally {
+      // Actualizar estado de instalación
+      setToolsInstalling(prev => ({ ...prev, [toolName]: false }));
     }
   };
 
@@ -401,16 +444,35 @@ const RecordingPanel = () => {
         setProcessingStep('Transcribiendo audio con Whisper...');
       }
 
-      console.log('[REACT] Paso 2: Transcribiendo audio con modelo:', whisperModel, 'idioma:', finalLanguage);
-      // Paso 2: Transcribir
-      const transcribeResult = await window.electronAPI.transcribeAudio(
-        audioResult.audioPath,
-        {
-          model: whisperModel,
-          language: finalLanguage,
-          autoDetectLanguage: false // Ya detectamos el idioma arriba
-        }
-      );
+      console.log('[REACT] Paso 2: Transcribiendo audio con modelo:', whisperModel, 'idioma:', finalLanguage, 'diarización:', enableDiarization);
+      
+      // Paso 2: Transcribir (con o sin diarización)
+      let transcribeResult;
+      
+      if (enableDiarization && toolsStatus.pyannote) {
+        setProcessingStep(enableDiarization ? 'Transcribiendo y diarizando audio... (esto puede tardar más)' : 'Transcribiendo audio con Whisper...');
+        
+        // Transcribir con diarización
+        transcribeResult = await window.electronAPI.transcribeWithDiarization(
+          audioResult.audioPath,
+          {
+            model: whisperModel,
+            language: finalLanguage || null
+          }
+        );
+      } else {
+        setProcessingStep('Transcribiendo audio con Whisper...');
+        
+        // Transcribir sin diarización (método normal)
+        transcribeResult = await window.electronAPI.transcribeAudio(
+          audioResult.audioPath,
+          {
+            model: whisperModel,
+            language: finalLanguage,
+            autoDetectLanguage: false // Ya detectamos el idioma arriba
+          }
+        );
+      }
 
       console.log('[REACT] Resultado de transcripción:', {
         success: transcribeResult.success,
@@ -550,10 +612,14 @@ const RecordingPanel = () => {
               </button>
             </div>
         <div className="tools-status">
-          <div className={`tool-status ${toolsStatus.ffmpeg ? 'available' : 'missing'}`}>
+          <div className={`tool-status ${toolsStatus.ffmpeg ? 'available' : 'missing'} ${toolsInstalling.ffmpeg ? 'installing' : ''}`}>
             <span>ffmpeg:</span>
             <strong>
-              {toolsStatus.ffmpeg ? (
+              {toolsInstalling.ffmpeg ? (
+                <>
+                  <span className="tool-loading-spinner"></span> Instalando...
+                </>
+              ) : toolsStatus.ffmpeg ? (
                 <>✓ Disponible{toolsStatus.ffmpegVersion ? ` (v${toolsStatus.ffmpegVersion})` : ' (versión desconocida)'}</>
               ) : (
                 <>
@@ -564,16 +630,20 @@ const RecordingPanel = () => {
                     rel="noopener noreferrer"
                     style={{ marginLeft: '0.5rem', fontSize: '0.85rem', textDecoration: 'underline' }}
                   >
-                    Instalar
+                    Instalar manualmente
                   </a>
                 </>
               )}
             </strong>
           </div>
-          <div className={`tool-status ${toolsStatus.whisper ? 'available' : 'missing'}`}>
+          <div className={`tool-status ${toolsStatus.whisper ? 'available' : 'missing'} ${toolsInstalling.whisper ? 'installing' : ''}`}>
             <span>Whisper:</span>
             <strong>
-              {toolsStatus.whisper ? (
+              {toolsInstalling.whisper ? (
+                <>
+                  <span className="tool-loading-spinner"></span> Instalando...
+                </>
+              ) : toolsStatus.whisper ? (
                 (() => {
                   // Solo mostrar versión si es un número de versión válido (no "instalado" o "disponible")
                   const version = toolsStatus.whisperVersion;
@@ -591,16 +661,45 @@ const RecordingPanel = () => {
               ) : (
                 <>
                   ✗ No instalado
-                  <span style={{ marginLeft: '0.5rem', fontSize: '0.85rem' }}>
-                    (pip install openai-whisper)
-                  </span>
+                  <button
+                    onClick={() => handleInstallTool('whisper')}
+                    disabled={toolsInstalling.whisper}
+                    className="btn-install-tool"
+                    style={{ marginLeft: '0.5rem', fontSize: '0.75rem', padding: '0.2rem 0.5rem' }}
+                  >
+                    📦 Instalar
+                  </button>
+                </>
+              )}
+            </strong>
+          </div>
+          <div className={`tool-status ${toolsStatus.pyannote ? 'available' : 'missing'} ${toolsInstalling.pyannote ? 'installing' : ''}`}>
+            <span>pyannote.audio:</span>
+            <strong>
+              {toolsInstalling.pyannote ? (
+                <>
+                  <span className="tool-loading-spinner"></span> Instalando...
+                </>
+              ) : toolsStatus.pyannote ? (
+                <>✓ Disponible (diarización activa)</>
+              ) : (
+                <>
+                  ✗ No instalado
+                  <button
+                    onClick={() => handleInstallTool('pyannote')}
+                    disabled={toolsInstalling.pyannote}
+                    className="btn-install-tool"
+                    style={{ marginLeft: '0.5rem', fontSize: '0.75rem', padding: '0.2rem 0.5rem' }}
+                  >
+                    📦 Instalar
+                  </button>
                 </>
               )}
             </strong>
           </div>
         </div>
         
-            {(!toolsStatus.ffmpeg || !toolsStatus.whisper) && (
+            {(!toolsStatus.ffmpeg || !toolsStatus.whisper || (!toolsStatus.pyannote && enableDiarization)) && (
               <div className="tools-warning">
                 <strong>⚠️ Instrucciones de instalación:</strong>
                 <ul>
@@ -616,6 +715,12 @@ const RecordingPanel = () => {
                   {!toolsStatus.whisper && (
                     <li>
                       <strong>Whisper:</strong> Ejecuta <code>pip install openai-whisper</code> en la terminal
+                    </li>
+                  )}
+                  {!toolsStatus.pyannote && (
+                    <li>
+                      <strong>pyannote.audio:</strong> Ejecuta <code>pip install pyannote.audio</code> en la terminal.
+                      {' '}Ver <a href="INSTALACION_DIARIZACION.md" target="_blank" rel="noopener noreferrer">instrucciones detalladas</a>
                     </li>
                   )}
                 </ul>
@@ -717,6 +822,52 @@ const RecordingPanel = () => {
                   fontStyle: 'italic'
                 }}>
                   (El idioma del video se detectará antes de transcribir)
+                </span>
+              )}
+            </div>
+            
+            {/* Opción de diarización de hablantes */}
+            <div className="checkbox-group">
+              <input
+                type="checkbox"
+                id="enable-diarization"
+                checked={enableDiarization}
+                onChange={(e) => setEnableDiarization(e.target.checked)}
+                disabled={isRecording || isProcessing || !toolsStatus.pyannote}
+                style={{
+                  opacity: (!toolsStatus.pyannote) ? 0.6 : 1,
+                  cursor: (!toolsStatus.pyannote) ? 'not-allowed' : 'pointer'
+                }}
+              />
+              <label htmlFor="enable-diarization" style={{
+                opacity: (!toolsStatus.pyannote) ? 0.6 : 1
+              }}>
+                👥 Identificar hablantes (diarización)
+              </label>
+              {!toolsStatus.pyannote && (
+                <div style={{ 
+                  fontSize: '0.75rem', 
+                  color: '#856404',
+                  marginTop: '0.25rem',
+                  padding: '0.25rem',
+                  background: '#fff3cd',
+                  borderRadius: '4px',
+                  border: '1px solid #ffc107'
+                }}>
+                  ⚠️ <strong>Limitación:</strong> pyannote.audio ya no ofrece modelos gratuitos desde 2024.
+                  Requiere Python 3.10-3.11 o token PRO de HuggingFace.
+                  <a href="LIMITACIONES_DIARIZACION.md" target="_blank" rel="noopener noreferrer" style={{ marginLeft: '0.25rem', textDecoration: 'underline' }}>
+                    Ver detalles
+                  </a>
+                </div>
+              )}
+              {enableDiarization && toolsStatus.pyannote && (
+                <span style={{ 
+                  fontSize: '0.85rem', 
+                  color: '#6c757d', 
+                  fontStyle: 'italic'
+                }}>
+                  (La transcripción incluirá quién habla en cada momento - proceso más lento)
                 </span>
               )}
             </div>

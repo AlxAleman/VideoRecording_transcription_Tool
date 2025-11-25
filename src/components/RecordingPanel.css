@@ -108,7 +108,7 @@
 
 .tools-status {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: var(--spacing-sm);
 }
 
@@ -137,6 +137,22 @@
   color: #721c24;
 }
 
+.tool-status.installing {
+  background: linear-gradient(135deg, #fff3cd 0%, #ffeaa7 100%);
+  border: 2px solid #ffc107;
+  color: #856404;
+  animation: pulse-installing 2s ease-in-out infinite;
+}
+
+@keyframes pulse-installing {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
 .tool-status span {
   font-size: 0.75rem;
   font-weight: 500;
@@ -146,6 +162,41 @@
 .tool-status strong {
   font-size: 0.85rem;
   font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.tool-loading-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(0, 0, 0, 0.1);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+.btn-install-tool {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  font-weight: 600;
+  transition: all 0.2s ease;
+  font-size: 0.75rem;
+  padding: 0.2rem 0.5rem;
+}
+
+.btn-install-tool:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+}
+
+.btn-install-tool:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .tools-warning {
