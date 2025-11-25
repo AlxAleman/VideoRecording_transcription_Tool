@@ -2,6 +2,19 @@
 
 Herramienta de escritorio para grabación de reuniones con transcripción automática usando React + Electron.
 
+## ⚠️ IMPORTANTE - AVISO LEGAL
+
+**ANTES DE USAR ESTA HERRAMIENTA, DEBE LEER Y ACEPTAR EL [DISCLAIMER COMPLETO](DISCLAIMER.md).**
+
+**Resumen:**
+- ✅ Debe notificar a todos los participantes antes de grabar
+- ✅ Debe obtener consentimiento explícito de todos los participantes
+- ✅ Debe informar que se usa una herramienta de terceros
+- ✅ Debe cumplir con todas las leyes locales sobre grabación
+- ⚠️ **Uso bajo su propia responsabilidad**
+
+**En muchas jurisdicciones, grabar conversaciones sin consentimiento es ILEGAL.**
+
 ## ✨ Características
 
 - 🎥 **Grabación de pantalla y audio**: Graba tu pantalla completa o ventanas específicas con audio

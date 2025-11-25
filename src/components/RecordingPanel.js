@@ -514,7 +514,20 @@ const RecordingPanel = () => {
   return (
     <div className="recording-panel">
       <div className="panel-card">
-        <h2>🎬 Control de Grabación</h2>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--spacing-md)' }}>
+          <h2 style={{ margin: 0 }}>🎬 Control de Grabación</h2>
+          <button
+            className="btn btn-secondary"
+            onClick={() => {
+              localStorage.removeItem('disclaimerAccepted');
+              window.location.reload();
+            }}
+            style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }}
+            title="Ver disclaimer nuevamente"
+          >
+            ⚠️ Ver Disclaimer
+          </button>
+        </div>
         
         {/* Paso 0: Verificación de Herramientas */}
         <div className="step-section">
